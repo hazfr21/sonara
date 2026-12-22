@@ -1,8 +1,6 @@
-import {originals} from './music.js';
-import {print} from './art.js';
 import {player} from './playback.js';
 import {Queue} from './queue.js';
-import {openLibrary,library,fileInfo,duration,tags} from './library.js';
+import {openLibrary,library,fileInfo,duration,tags,restoreLibrary} from './library.js';
 import {icon} from './icons.js';
 
 const $=s=>document.querySelector(s), all=s=>document.querySelectorAll(s);
@@ -12,17 +10,28 @@ const time=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
 const uid=()=>crypto.randomUUID();
 const button=(a,label,shape,cls='',value='',size=20)=>`<button class="icon ${cls}" data-a="${a}" data-v="${escape(value)}" aria-label="${escape(label)}" title="${escape(label)}">${icon(shape,size)}</button>`;
 const pill=(a,label,shape,v='',cls='')=>`<button class="pill ${cls}" data-a="${a}" data-v="${v}">${icon(shape,17)}${label}</button>`;
-const tracks=new Map(originals.map(t=>[t.id,t]));
-const originalIds=[...tracks.keys()];
-const picUrls=new Map();
+const tracks=new Map(), picUrls=new Map();
 function cover(t){
-  if(!t.picture)return print(t.art);
+  if(!t?.picture)return null;
   if(!picUrls.has(t.id))picUrls.set(t.id,URL.createObjectURL(t.picture));
   return picUrls.get(t.id);
 }
-const art=t=>`<img class="cover" alt="" src="${cover(t)}">`;
+const note=()=>`<span class="cover no-cover" aria-hidden="true">${icon('music',24)}</span>`;
+function art(t){
+  const src=cover(t);
+  return src?`<img class="cover" alt="" src="${src}" data-cover="${t.id}">`:note();
+}
+document.addEventListener('error',e=>{
+  const img=e.target;
+  if(!img.matches?.('img[data-cover]'))return;
+  const id=img.dataset.cover;
+  const song=tracks.get(id);
+  if(song)song.picture=null;
+  if(picUrls.has(id)){URL.revokeObjectURL(picUrls.get(id));picUrls.delete(id)}
+  img.outerHTML=note();
+},true);
 const desc=t=>`<span class="desc"><strong>${escape(t.title)}</strong><small>${escape(t.artist)}</small></span>`;
-let toastTimer,offline=false,db,engine,screen='home',heroIndex=0,sort='added',timer,endTime,busy=false;
+let toastTimer,offline=false,db,engine,screen='home',sort='added',timer,endTime,busy=false;
 function notice(message,ms=3300){
   const box=$('#notice');
   clearTimeout(toastTimer);box.textContent=message;box.classList.add('show');
@@ -34,23 +43,21 @@ try{state=JSON.parse(localStorage.getItem(key))||{}}catch{}
 let imported=[];
 try{
   db=await openLibrary();
-  imported=(await library(db,'getAll')).sort((a,b)=>b.added-a.added).map(t=>{tracks.set(t.id,t);return t.id});
-}catch{notice('Device storage unavailable. You can still play Sonara Originals.')}
-const ids=()=>imported.concat(originalIds);
-const valid=arr=>(arr||[]).filter(id=>tracks.has(id));
-let likes=valid(state.likes), recent=valid(state.recent);
-const lists=state.lists||[
-  {id:'night',name:'Night Drive',songs:['s1','s8','s0','s6']},
-  {id:'calm',name:'Deep Focus',songs:['s2','s5','s3','s7']},
-  {id:'sun',name:'Slow Mornings',songs:['s7','s3','s4','s0','s2']}
-];
-for(const l of lists)l.songs=valid(l.songs);
+  const rows=await library(db,'getAll');
+  imported=rows.sort((a,b)=>b.added-a.added).map(t=>{tracks.set(t.id,t);return t.id});
+}catch{
+  db=null;
+  notice('Allow site storage and reload to use your library.',7000);
+}
+const ids=()=>imported;
+const valid=arr=>arr.filter(id=>tracks.has(id));
+let {likes,recent,lists}=restoreLibrary(state,tracks);
 const queue=new Queue(ids(),state.queue);
 const current=()=>tracks.get(queue.id);
 const listById=id=>lists.find(l=>l.id===id);
 const active=()=>listById(screen);
-const names={home:'Home',library:'Your library',likes:'Liked songs',recent:'Recently played',imports:'Imported music',originals:'Sonara Originals',search:'Search',playlists:'Playlists'};
-const playbackContext=()=>({home:originalIds,library:ids(),imports:imported,likes,recent,originals:originalIds,search:results()}[screen]||active()?.songs||[]);
+const names={home:'Home',library:'Your library',likes:'Liked songs',recent:'Recently played',search:'Search',playlists:'Playlists'};
+const playbackContext=()=>({home:imported,library:ids(),likes,recent,search:results()}[screen]||active()?.songs||[]);
 const query=()=>$('#search').value.toLocaleLowerCase().trim();
 function results(){
   return ids().filter(id=>{
@@ -65,7 +72,7 @@ function visibleSongs(){
 }
 let lastSave=0,warned=false;
 function save(){
-  if(!engine)return;
+  if(!engine||!db)return;
   lastSave=Date.now();
   try{localStorage.setItem(key,JSON.stringify({likes,recent,lists,queue,position:engine.position(),volume:audio.volume}))}
   catch{if(!warned){warned=true;notice('Browser storage full. Changes may not persist.')}}
@@ -80,39 +87,46 @@ function navItem(id,shape,label=names[id]){
 function sidebar(){
   $('#rail').innerHTML=logo+`<nav>${navItem('home','home')+navItem('library','library')+navItem('likes','heart')+navItem('recent','history')}</nav>
   <div class="playlist-label"><button data-v="playlists" data-a="nav">Playlists</button>${button('create','New playlist','plus')}</div>
-  <div class="rail-lists">${lists.map(l=>`<button class="navitem list-link" data-a="nav" data-v="${l.id}">${l.songs.length?art(tracks.get(l.songs[0])):icon('music')}<span>${escape(l.name)}</span></button>`).join('')}</div>
+  <div class="rail-lists">${!lists.length?`<button class="navitem" data-a="create">${icon('plus')}New playlist</button>`:lists.map(l=>`<button class="navitem list-link" data-a="nav" data-v="${l.id}">${l.songs.length?art(tracks.get(l.songs[0])):icon('music')}<span>${escape(l.name)}</span></button>`).join('')}</div>
   <button class="offline" data-a="settings">${icon('cloud',19)}<span id="offline">${offline?'Offline ready':'Device storage'}</span></button>`;
   $('#tabs').innerHTML=navItem('home','home')+navItem('search','search')+navItem('library','library','Library')+navItem('playlists','queue');
   markNav();
 }
 function markNav(){
   all('.navitem').forEach(b=>b.classList.toggle('active',b.dataset.v===screen||
-    (b.closest('#tabs')&&((active()&&b.dataset.v==='playlists')||(['likes','imports','recent','originals'].includes(screen)&&b.dataset.v==='library')))));
+    (b.closest('#tabs')&&((active()&&b.dataset.v==='playlists')||(['likes','recent'].includes(screen)&&b.dataset.v==='library')))));
   document.body.classList.toggle('searching',screen==='search');
 }
 $('#top').innerHTML=logo+`<label class="search">${icon('search')}<input id="search" type="search" placeholder="Search songs, artists, playlists" aria-label="Search songs, artists, playlists" autocomplete="off"><kbd>/</kbd></label>
   <div class="actions">${pill('import','Import music','upload','','import')+button('import','Import music','plus','mobile-add')+button('settings','Settings','settings','gear', '',21)}</div>`;
-const featured=['s0','s4','s2'];
+const folderAction='webkitdirectory' in $('#folder')?pill('folder','Add folder','folder','','folder'):'';
+// A single decorative waveform belongs to the interface, never to a track.
+const waves=`<svg class="waves" aria-hidden="true" viewBox="0 0 800 254" preserveAspectRatio="none">
+  ${Array.from({length:32},(_,i)=>{
+    const f=i/31;
+    return `<path opacity="${.23+.51*f}" d="M0 138 C160 ${110+105*f} 205 ${-4+116*f} 334 ${100+88*f} S545 ${315-390*f} 655 ${159-90*f} S774 ${86+123*f} 814 ${63+125*f}"/>`;
+  }).join('')}</svg>`;
 function hero(){
-  const id=featured[heroIndex],t=tracks.get(id);
-  return `<div class="hero" style="background-image:url('${print(t.art,true)}')">
+  const t=current();
+  return `<div class="hero ${t?'has-song':''}" data-song="${t?.id||''}">${waves}
     <div class="lead">
-      <div class="eyebrow">${icon('wave',17)} Featured track</div>
-      <h1>${t.title}</h1>
-      <div class="details">${t.artist} <i></i> ${t.genre} <i></i> ${time(t.duration)}</div>
-      <div class="buttons">${pill('play','Play now','play',id,'primary feature-play')}${liked(id)}${button('more','Track options','more','',id)}</div>
+      <div class="eyebrow">${icon('wave',17)} <span>${t?'Ready to play':'Personal library'}</span></div>
+      <h1>${t?escape(t.title):'Your music, offline.'}</h1>
+      <div class="details">${t?escape([t.artist,t.album].filter(Boolean).join(' · ')):'Add your own songs to start listening.'}</div>
+      <div class="buttons">${t?
+        pill('toggle','Play','play','','primary feature-play')+liked(t.id)+button('more','Track options','more','',t.id):
+        pill('import','Import music','plus','','primary')+folderAction}</div>
     </div>
-    <div class="slides">${button('slide','Previous feature','left','','-1',18)}
-    <span>${featured.map((_,i)=>`<b class="${i===heroIndex?'active':''}"></b>`).join('')}</span>
-    ${button('slide','Next feature','right','','1',18)}</div>
+    ${t?art(t):''}
   </div>`;
+}
+function emptyLibrary(){
+  return `<button class="dropzone" data-a="import">${icon('music',34)}
+    <strong>Choose music from your device</strong>
+    <span>Pick audio files or drop them here. Your imports stay in this browser.</span></button>`;
 }
 function heading(title,target){
   return `<div class="heading"><h2>${escape(title)}</h2><button class="link" data-a="nav" data-v="${target}">See all ${icon('right',16)}</button></div>`;
-}
-function card(t){
-  return `<article class="card"><button class="tile" data-a="play" data-v="${t.id}" aria-label="Play ${escape(t.title)}">${art(t)}<span>${icon('play')}</span></button>
-    <div class="track-caption"><button data-a="play" data-v="${t.id}">${desc(t)}</button>${button('more','Options for '+t.title,'more','',t.id)}</div></article>`;
 }
 function row(id,i,queueMode=false){
   const t=tracks.get(id);
@@ -130,10 +144,9 @@ function listCard(l){
 }
 function count(items){return items.length+(items.length===1?' song':' songs')}
 function home(){
-  const items=imported.length>=4?imported:originalIds.slice(1);
-  return hero()+heading(items===imported?'Recently added':'Sonara Originals',items===imported?'imports':'originals')+
-    `<div class="cards">${items.slice(0,6).map(id=>card(tracks.get(id))).join('')}</div>`+
-    (recent.length?heading('Recently played','recent')+rows(recent.slice(0,8)):heading('Your library','library')+rows(ids().slice(0,8)));
+  if(!current())return hero()+'<div class="heading"><h2>Your library</h2></div>'+emptyLibrary();
+  const songs=recent.length?recent:imported;
+  return hero()+heading(recent.length?'Recently played':'Your library',recent.length?'recent':'library')+rows(songs.slice(0,8));
 }
 function page(){
   if(screen==='home')return home();
@@ -141,15 +154,16 @@ function page(){
   const title=screen==='search'&&query()?'Search results':names[screen]||list?.name;
   const matches=screen==='playlists'?lists:screen==='search'?lists.filter(l=>l.name.toLocaleLowerCase().includes(query())):[];
   const tiles=matches.length?`<div class="collections">${matches.map(listCard).join('')}</div>`:'';
-  if(screen==='playlists')return `<div class="heading"><h1>Playlists</h1>${pill('create','New playlist','plus','','primary')}</div>`+tiles;
-  const tabs=screen==='library'?`<div class="filters">${['likes','recent','imports','originals'].map(id=>`<button class="pill" data-a="nav" data-v="${id}">${names[id]}</button>`).join('')}</div>`:'';
-  const empty={likes:'Tap a heart to save a song here.',recent:'Songs you play will appear here.',search:'No matching songs.',imports:'Import audio from your device to start listening.'};
+  if(screen==='playlists')return `<div class="heading"><h1>Playlists</h1>${pill('create','New playlist','plus','','primary')}</div>`+(tiles||'<div class="empty">Create your first playlist to collect songs here.</div>');
+  const tabs=screen==='library'?`<div class="filters">${['likes','recent'].map(id=>`<button class="pill" data-a="nav" data-v="${id}">${names[id]}</button>`).join('')}${folderAction}</div>`:'';
+  if(screen==='library'&&!songs.length)return `<div class="heading"><h1>Your library</h1></div>`+tabs+emptyLibrary();
+  const empty={likes:'Tap a heart to save a song here.',recent:'Songs you play will appear here.',search:'No matching songs.'};
   return `<div class="heading title"><div><h1>${escape(title)}</h1><small>${count(songs)}</small></div>
     ${list?button('editList','Edit playlist','edit')+button('deleteList','Delete playlist','trash'):''}</div>`+tabs+tiles+
     (songs.length?`<div class="buttons controls">${pill('all','Play all','play','','primary')+pill('mix','Shuffle','shuffle')}
       ${screen==='library'?`<select id="sort" aria-label="Sort by"><option value="added">Recently added</option><option value="title">Title</option><option value="artist">Artist</option></select>`:''}
     </div>`+rows(songs):`<div class="empty">${icon('music',34)}<p>${empty[screen]||'Use the song menu to add music to this playlist.'}</p>
-    ${screen==='imports'?pill('import','Import music','upload'):screen==='search'?'':pill('nav','Browse library','library','library')}</div>`);
+    ${screen==='search'?'':pill('nav','Browse library','library','library')}</div>`);
 }
 function render(){
   view.innerHTML=page();
@@ -171,14 +185,21 @@ function transport(){
 }
 function now(){
   const t=current();
-  $('#player').innerHTML=`<div class="now"><button class="identity" data-a="expand">${art(t)}${desc(t)}</button>${liked(t.id)}</div>
+  const info=t?art(t)+desc(t):note()+'<span class="desc"><strong>Nothing playing</strong><small>Choose a song</small></span>';
+  $('#player').innerHTML=`<div class="now"><button class="identity" data-a="${t?'expand':'import'}">${info}</button>${t?liked(t.id):''}</div>
     ${transport()}<div class="tools">${button('queue','Play queue','queue')+button('mute','Mute','speaker','volume')}<input id="volume" type="range" aria-label="Volume" min="0" max="1" step=".01" value="${audio.volume}">${button('expand','Now playing','expand')}</div><div class="mini-progress"></div>`;
-  full.style.setProperty('--art',`url("${cover(t)}")`);
+  $('#player').dataset.song=t?.id||'';
+  all('#player .transport button,#player .seek,#player [data-a="expand"],#player [data-a="queue"]').forEach(b=>b.disabled=!t);
+  volume();
+  full.style.setProperty('--art',cover(t)?`url("${cover(t)}")`:'none');
+  if(!t){
+    full.hidden=true;full.replaceChildren();
+    if(endTime)stopTimer(false);
+    return;
+  }
   full.innerHTML=`<div class="full-inner"><div class="heading">${button('collapse','Close player','down')}Now playing${button('more','Song options','more','',t.id)}</div>
     ${art(t)}<div class="identity">${desc(t)}${liked(t.id)}</div>${transport()}
     <div class="heading">${button('timer','Sleep timer','moon',endTime?'on':'')}${button('queue','Play queue','queue')}</div></div>`;
-  $('#player').dataset.song=t.id;
-  volume();
 }
 function volume(){
   const level=audio.muted?0:audio.volume;
@@ -188,11 +209,11 @@ function volume(){
   $('.volume').setAttribute('aria-label',$('.volume').title);
 }
 function progress(){
-  const pos=engine.position(),len=current().duration, percent=Math.min(100,pos/len*100)+'%';
+  const pos=engine.position(),len=current()?.duration||0, percent=(len?Math.min(100,pos/len*100):0)+'%';
   all('.elapsed').forEach(e=>e.textContent=time(pos));
   all('.length').forEach(e=>e.textContent=time(len));
   all('.seek').forEach(e=>{
-    e.max=len;e.value=pos;e.style.setProperty('--fill',percent);
+    e.max=len||1;e.value=pos;e.style.setProperty('--fill',percent);
     e.setAttribute('aria-valuetext',time(pos)+' of '+time(len));
   });
   $('.mini-progress').style.width=percent;
@@ -202,7 +223,8 @@ function progress(){
 function sync(){
   if(!engine)return;
   const id=queue.id,playing=engine.playing;
-  if($('#player').dataset.song!==id)now();
+  if($('#player').dataset.song!==(id||''))now();
+  if(screen==='home'&&$('.hero')?.dataset.song!==(id||''))view.innerHTML=home();
   document.title=playing?current().title+' · Sonara':'Sonara';
   all('.toggle').forEach(b=>{
     b.innerHTML=icon(playing?'pause':'play',21);
@@ -219,9 +241,11 @@ function sync(){
     b.setAttribute('aria-label',b.title=on?'Unlike':'Like');
   });
   all('.row').forEach(e=>e.classList.toggle('selected',e.dataset.track===id));
-  all('.tile').forEach(e=>e.classList.toggle('playing',e.dataset.v===id&&playing));
   const f=$('.feature-play');
-  if(f)f.innerHTML=playing&&f.dataset.v===id?icon('pause',16)+'Pause':icon('play',16)+'Play now';
+  if(f){
+    f.innerHTML=playing?icon('pause',16)+'Pause':icon('play',16)+(engine.position()>0?'Resume':'Play');
+    $('.eyebrow span').textContent=playing?'Now playing':'Ready to play';
+  }
   if(panel.open&&panel.dataset.kind==='queue')showQueue();
   progress();save();
 }
@@ -238,6 +262,7 @@ function dialog(title,body,kind=''){
 const option=(a,label,shape,v='')=>`<button class="option" data-a="${a}" data-v="${v}">${icon(shape)}${escape(label)}</button>`;
 function showQueue(){
   const t=current();
+  if(!t){panel.close();return}
   dialog('Play queue',`<div class="identity">${art(t)+desc(t)}${button('toggle',engine.playing?'Pause':'Play',engine.playing?'pause':'play','toggle')}</div>
     <h3>Up next</h3>`+(queue.at===queue.list.length-1?'<p>End of queue</p>':
     queue.list.slice(queue.at+1).map((id,i)=>row(id,i+queue.at+1,true)).join('')),'queue');
@@ -274,7 +299,7 @@ function settings(){
 }
 function stopTimer(pause){
   clearTimeout(timer);endTime=0;
-  $('#full [data-a="timer"]').classList.remove('on');
+  $('#full [data-a="timer"]')?.classList.remove('on');
   if(pause){engine.pause();notice('Sleep timer ended')}
 }
 function timerMenu(){
@@ -296,13 +321,19 @@ async function importFiles(files){
     try{
       const seconds=await duration(file);
       const fields=await tags(file).catch(()=>({}));
-      const t={...info,...fields,file,id:uid(),duration:seconds,added:Date.now(),art:(i+imported.length+2)%9};
+      const t={...info,...fields,file,id:uid(),duration:seconds,added:Date.now()};
       await library(db,'put',t);
       known.add(info.signature);tracks.set(t.id,t);incoming.push(t.id);added++;
     }catch(err){failed++;if(err.name==='QuotaExceededError')storageError=true}
   }
   busy=false;
-  if(added){imported=[...incoming,...imported];go('imports')}
+  if(added){
+    const first=!queue.id;
+    queue.addImports(incoming,imported);
+    imported=[...incoming,...imported];
+    if(first)engine.load();
+    go('library');
+  }
   notice([added+' imported',skipped?skipped+' duplicates skipped':'',failed?failed+(storageError?' failed · storage full':' could not be read or saved'):''].filter(Boolean).join(' · '),5000);
 }
 async function erase(id){
@@ -312,7 +343,7 @@ async function erase(id){
   tracks.delete(id);imported=valid(imported);likes=valid(likes);recent=valid(recent);
   for(const l of lists)l.songs=valid(l.songs);
   queue.forget(id,ids());
-  if(wasCurrent){if(playing)engine.select();else engine.load()}
+  if(wasCurrent){if(playing&&queue.id)engine.select();else engine.load()}
   if(picUrls.has(id)){URL.revokeObjectURL(picUrls.get(id));picUrls.delete(id)}
   sidebar();render();notice('Removed from this browser');
 }
@@ -320,19 +351,15 @@ async function erase(id){
 function play(id){
   if(id===queue.id&&(engine.playing||engine.position()>0))return engine.toggle();
   let pool=visibleSongs();
-  if(screen==='home'){
-    pool=imported.includes(id)?imported:originalIds;
-  }
   if(!pool.includes(id))pool=ids();
   queue.start(pool,id);
   engine.select();
 }
 function handle(a,v){
+  if(!current()&&['toggle','expand','prev','next','queue','shuffle','repeat'].includes(a))return;
   const n=Number(v);
   switch(a){
     case 'nav':go(v);break;
-    case 'slide':heroIndex=(heroIndex+n+featured.length)%featured.length;
-      $('.hero').outerHTML=hero();sync();break;
     case 'play':play(v);break;
     case 'all':case 'mix':{
       const songs=visibleSongs();
@@ -345,7 +372,7 @@ function handle(a,v){
     case 'repeat':
       queue.repeat={off:'all',all:'one',one:'off'}[queue.repeat];
       notice('Repeat '+queue.repeat);sync();break;
-    case 'shuffle':queue.shuffle();engine.prefetch();sync();notice(queue.mixed?'Shuffle on':'Shuffle off');break;
+    case 'shuffle':queue.shuffle();sync();notice(queue.mixed?'Shuffle on':'Shuffle off');break;
     case 'mute':
       if(!audio.volume){audio.volume=.7;audio.muted=false}else audio.muted=!audio.muted;
       volume();save();break;
@@ -358,21 +385,22 @@ function handle(a,v){
       panel.close();stopTimer(false);
       if(n){
         endTime=Date.now()+n*60000;timer=setTimeout(()=>stopTimer(true),n*60000);
-        $('#full [data-a="timer"]').classList.add('on');
+        $('#full [data-a="timer"]')?.classList.add('on');
       }
       notice(n?'Playback will pause in '+n+' minutes':'Timer cancelled');break;
     case 'import':$('#files').click();break;
+    case 'folder':$('#folder').click();break;
     case 'close':panel.close();break;
     case 'queue':showQueue();break;
     case 'jump':queue.at=n;engine.select();break;
-    case 'unqueue':queue.removeAt(n);engine.prefetch();sync();break;
+    case 'unqueue':queue.removeAt(n);sync();break;
     case 'raise':case 'lower':{
       const j=n+(a==='raise'?-1:1);
       [queue.list[n],queue.list[j]]=[queue.list[j],queue.list[n]];
-      engine.prefetch();sync();break;
+      sync();break;
     }
     case 'playNext':case 'enqueue':
-      queue.enqueue(v,a==='playNext');panel.close();engine.prefetch();sync();
+      queue.enqueue(v,a==='playNext');panel.close();sync();
       notice(a==='playNext'?'Playing next':'Added to queue');break;
     case 'more':menu(v);break;
     case 'like':
@@ -412,6 +440,11 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
   if(e.target.id==='files'){importFiles([...e.target.files]);e.target.value=''}
+  if(e.target.id==='folder'){
+    const files=[...e.target.files].filter(f=>f.type.startsWith('audio/')||/\.(mp3|m4a|aac|flac|ogg|opus|wav|aiff|webm)$/i.test(f.name));
+    e.target.value='';
+    if(files.length)importFiles(files);else notice('No audio files found in this folder.');
+  }
   if(e.target.id==='sort'){sort=e.target.value;render()}
 });
 document.addEventListener('keydown',e=>{
@@ -422,7 +455,7 @@ document.addEventListener('keydown',e=>{
     return;
   }
   if(e.target.matches('input,select,textarea'))return;
-  if(e.key===' '){e.preventDefault();engine.toggle()}
+  if(e.key===' '&&current()){e.preventDefault();engine.toggle()}
   if(e.key==='/'){e.preventDefault();go('search')}
   if(e.key==='ArrowRight'||e.key==='ArrowLeft')engine.seek(engine.position()+(e.key==='ArrowRight'?10:-10));
   if(e.key.toLowerCase()==='m')handle('mute');
@@ -443,5 +476,19 @@ if('serviceWorker' in navigator){
 }
 audio.volume=state.volume??.8;
 engine=player({audio,queue,tracks,cover,changed:sync,played,notice,progress});
-engine.load(state.queue?.list[state.queue.at]===queue.id?state.position||0:0);
+if(current())engine.load(state.queue?.list?.[state.queue.at]===queue.id?state.position||0:0);
 sidebar();render();
+
+// Older imports may have a numeric fallback-art field. Ignore it, and look
+// for embedded pictures in formats the previous version did not scan.
+async function refreshPictures(){
+  for(const t of [...tracks.values()]){
+    if(t.picture||t.art===undefined||!(/\.(m4a|flac)$/i.test(t.file.name)))continue;
+    const info=await tags(t.file).catch(()=>({}));
+    if(!info.picture||!tracks.has(t.id))continue;
+    t.picture=info.picture;
+    if(current()===t)now();
+    sidebar();render();
+  }
+}
+refreshPictures();

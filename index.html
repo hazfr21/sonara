@@ -11,7 +11,6 @@
   <link rel="icon" href="./icon.svg">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="manifest" href="./app.webmanifest">
-  <link rel="preload" as="image" href="./covers/0-wide.webp" fetchpriority="high">
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
 </head>
@@ -28,6 +27,7 @@
   <div id="notice" role="status" aria-live="polite"></div>
   <div id="drop" hidden>Drop music to import</div>
   <input type="file" hidden multiple id="files" accept="audio/*,.mp3,.m4a,.aac,.flac,.ogg,.opus,.wav,.aiff,.webm">
+  <input type="file" hidden multiple id="folder" webkitdirectory>
   <audio id="audio" preload="auto" playsinline></audio>
   <noscript>Enable JavaScript to use Sonara.</noscript>
 </body>

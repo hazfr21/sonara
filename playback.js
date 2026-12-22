@@ -1,67 +1,42 @@
-import {renderSong} from './music.js';
-
-// Retain one audio element across navigations, plays and OS media actions.
-// Render the current and following original in a worker, without timers.
+// Reuse the same audio element across screens and media controls.
 export function player({audio,queue,tracks,cover,changed,played,notice,progress}) {
-  let worker, busy, source, url, pendingSeek=0, wantsPlay=false;
-  const prepared=new Map();
+  let source,url,pendingSeek=0,wantsPlay=false;
   const current=()=>tracks.get(queue.id);
-  function prefetch() {
-    const candidates=[current(),tracks.get(queue.list[queue.at+1]||queue.list[0])];
-    const wanted=candidates.filter(t=>!t.file).map(t=>t.art);
-    for(const k of prepared.keys())if(!wanted.includes(k))prepared.delete(k);
-    if(!worker||busy!==undefined)return;
-    const index=wanted.find(k=>!prepared.has(k));
-    if(index!==undefined){busy=index;worker.postMessage(index)}
-  }
-  function metadata() {
-    const session=navigator.mediaSession, t=current();
-    if(!session)return;
-    try {
-      session.metadata=new MediaMetadata({title:t.title,artist:t.artist,album:t.album||'Sonara',
-        artwork:[{src:cover(t)}]});
-    } catch {}
-  }
-  function attach(blob) {
-    const previous=url;
-    source=queue.id;
-    url=URL.createObjectURL(blob);
-    audio.src=url;
-    if(previous)URL.revokeObjectURL(previous);
-    metadata();
-  }
-  try {
-    worker=new Worker(new URL('./render.js',import.meta.url),{type:'module'});
-    worker.onmessage=({data})=>{
-      prepared.set(data.index,data.blob);busy=undefined;
-      if(!source&&!current().file&&current().art===data.index)attach(data.blob);
-      prefetch();
-    };
-    worker.onerror=()=>{worker.terminate();worker=null};
-  }catch{}
-  function load(position=0,immediate=false){
+
+  function load(position=0){
     const t=current();
-    pendingSeek=position;
-    if(source===t.id) {
-      if(audio.readyState)audio.currentTime=position;
-    } else {
-      const blob=t.file||prepared.get(t.art);
-      if(blob)attach(blob);
-      else if(immediate||!worker) {
-        // Keep play() inside the activating tap on touch browsers.
-        const song=renderSong(t.art);
-        prepared.set(t.art,song);attach(song);
-      }
-      else {
-        audio.pause();audio.removeAttribute('src');audio.load();
-        if(url)URL.revokeObjectURL(url);
-        source=url=null;
-      }
+    pendingSeek=t?Math.min(t.duration,Math.max(0,position)):0;
+    if(t&&source===t.id){
+      if(audio.readyState)audio.currentTime=pendingSeek;
+      return;
     }
-    prefetch();
+    wantsPlay=false;
+    const previous=url;
+    source=t?.id;
+    url=t?URL.createObjectURL(t.file):null;
+    if(t)audio.src=url;
+    else{
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    }
+    if(previous)URL.revokeObjectURL(previous);
+    const session=navigator.mediaSession;
+    if(session)try{
+      if(!t){
+        session.metadata=null;
+        session.playbackState='none';
+        session.setPositionState?.();
+      }else{
+        const image=cover(t);
+        session.metadata=new MediaMetadata({title:t.title,artist:t.artist,album:t.album||'',
+          artwork:image?[{src:image,type:t.picture.type}]:[]});
+      }
+    }catch{}
   }
   function play() {
-    if(source!==queue.id)load(pendingSeek,true);
+    if(!current())return;
+    if(source!==queue.id)load();
     if(audio.ended)audio.currentTime=0;
     wantsPlay=true;
     const active=url;
@@ -75,28 +50,32 @@ export function player({audio,queue,tracks,cover,changed,played,notice,progress}
   }
   function pause(){wantsPlay=false;audio.pause();changed()}
   function toggle(){if(!audio.paused||wantsPlay)pause();else play()}
-  function select(){load(0,true);play()}
+  function select(){load();play()}
   function next(auto=false){
+    if(!current())return;
     if(queue.advance(auto))select();
     else {wantsPlay=false;audio.currentTime=0;changed()}
   }
   function previous(){
+    if(!current())return;
     if(audio.currentTime>3)seek(0);
     else {queue.previous();select()}
   }
   function seek(time){
+    if(!current())return;
     pendingSeek=Math.min(Math.max(0,time),audio.duration||current().duration);
     if(source===queue.id&&audio.readyState)audio.currentTime=pendingSeek;
     progress();
   }
   function position(){
+    if(!current())return 0;
     return source===queue.id&&audio.readyState?audio.currentTime:pendingSeek;
   }
   audio.onloadedmetadata=()=>{if(pendingSeek)seek(pendingSeek);progress()};
-  audio.onplaying=()=>{wantsPlay=false;played();changed()};
+  audio.onplaying=()=>{if(!current()||audio.paused)return;wantsPlay=false;played();changed()};
   audio.onplay=()=>{if(navigator.mediaSession)navigator.mediaSession.playbackState='playing';changed()};
   audio.onpause=()=>{
-    if(!audio.paused)return;
+    if(!audio.paused||!current())return;
     wantsPlay=false;
     if(navigator.mediaSession)navigator.mediaSession.playbackState='paused';
     changed();
@@ -116,6 +95,6 @@ export function player({audio,queue,tracks,cover,changed,played,notice,progress}
       try{navigator.mediaSession.setActionHandler(action,fn)}catch{}
     }
   }
-  return {load,toggle,next,previous,select,seek,pause,position,prefetch,
+  return {load,toggle,next,previous,select,seek,pause,position,
     get playing(){return wantsPlay||!audio.paused}};
 }

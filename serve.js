@@ -3,12 +3,12 @@ import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {extname} from 'node:path';
 const types={'.js':'text/javascript','.html':'text/html','.css':'text/css',
-  '.webp':'image/webp','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.png':'image/png'};
+  '.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.png':'image/png'};
 http.createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
   const file=path==='/'?'index.html':path.slice(1);
   const type=types[extname(file)];
-  if(!type||!/^(?:covers\/)?[\w.-]+$/.test(file)){res.writeHead(404).end();return}
+  if(!type||!/^[\w.-]+$/.test(file)){res.writeHead(404).end();return}
   try {
     const data=await readFile(new URL(file,import.meta.url));
     res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-cache'}).end(data);

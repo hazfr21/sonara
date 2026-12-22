@@ -23,6 +23,7 @@ const shapes = {
   left:'<path d="m15 6-6 6 6 6"/>',right:'<path d="m9 6 6 6-6 6"/>',
   up:'<path d="m6 15 6-6 6 6"/>',down:'<path d="m6 9 6 6 6-6"/>',
   cloud:'<path d="M6 18a5 5 0 0 1-.7-9.9A7 7 0 0 1 18.8 9a4.6 4.6 0 0 1-.5 9M9 16l2.3 2.3 4-4.8"/>',
+  folder:'<path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6ZM3 10h18"/>',
   music:'<path d="M9 17V6l12-3v12M9 10l12-3"/><ellipse cx="5.5" cy="17.7" rx="3.5" ry="2.8"/><ellipse cx="17.5" cy="15" rx="3.5" ry="2.8"/>',
   wave:'<path stroke-width="2.5" d="M3 10v4m4.5-8v12M12 3v18m4.5-14v10M21 9v5"/>',
   check:'<path d="m4 12 5 5L20 6"/>',
