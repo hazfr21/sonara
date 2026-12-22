@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile,access} from 'node:fs/promises';
+import {print} from '../art.js';
 import {Queue} from '../queue.js';
 import {originals,renderSong} from '../music.js';
 import {fileInfo,tags} from '../library.js';
@@ -46,7 +47,7 @@ test('filename fallback and bounded ID3 text & artwork parsing',async()=>{
 });
 test('the offline shell includes every module and install asset',async()=>{
   const sw=await readFile(new URL('../sw.js',import.meta.url),'utf8');
-  const files=Array.from(sw.matchAll(/'\.\/([\w.-]+)'/g),m=>m[1]);
+  const files=Array.from(sw.matchAll(/'\.\/([\w.\/-]+)'/g),m=>m[1]);
   for(const file of files){
     await access(new URL('../'+file,import.meta.url));
     if(!file.endsWith('.js'))continue;
@@ -54,6 +55,15 @@ test('the offline shell includes every module and install asset',async()=>{
     // The browser owns the service worker's installation and update cache.
     for(const [,mod] of code.matchAll(/'\.\/([\w.-]+\.js)'/g)){
       if(mod!=='sw.js')assert.ok(files.includes(mod),mod);
+    }
+  }
+  for(const {art} of originals){
+    for(const wide of [0,2,4].includes(art)?[false,true]:[false]){
+      const url=new URL(print(art,wide));
+      const name=url.pathname.split('/').slice(-2).join('/');
+      assert.ok(files.includes(name),name);
+      const bytes=await readFile(url);
+      assert.equal(bytes.toString('ascii',8,12),'WEBP');
     }
   }
   const manifest=JSON.parse(await readFile(new URL('../app.webmanifest',import.meta.url)));

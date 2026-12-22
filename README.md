@@ -28,4 +28,6 @@ node --test
 
 Open [the local player](http://127.0.0.1:4173/). Serve the repository root over HTTPS or localhost for service worker support. GitHub Pages serves the root of the main branch. Increment the cache version in `sw.js` when changing the application shell. Close existing tabs and reopen for an updated worker to activate.
 
+The cover prints are generated ahead of time and served as WebP files. Only artwork regeneration needs the optional development package `@napi-rs/canvas@0.1.100`. With that package available, run `node render-art.mjs` to rebuild the files in `covers/`.
+
 The tests exercise queue transitions, metadata parsing, offline asset coverage and PCM rendering of all nine scores. To check persistence manually, import a local track, create a playlist, pause halfway through, reload and play again. Disconnect after installation, reload, and play an original followed by an import.
